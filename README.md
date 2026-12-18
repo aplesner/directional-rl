@@ -1,0 +1,47 @@
+# Directional updates for noisy policy gradients
+
+Does amplifying persistent directions help beyond taking a longer Adam step? In this small contextual bandit, **matching the step length beat the directional update on all four held-out seeds** for average reward across training. At the final checkpoint the two methods were nearly tied.
+
+This is an independent implementation inspired by [@ar0cket1’s proposal](https://x.com/ar0cket1/status/2133476296772792375) and [technical sketch](https://x.com/ar0cket1/status/2133468489310429216). The trust rule and experimental setup are my own approximations. The results cover a synthetic task only. They do not establish whether the method speeds up language-model RL.
+
+## CPU results
+
+| Update | Mean reward across checkpoints | Final reward |
+| --- | ---: | ---: |
+| Adam | 69.51% | 79.42% |
+| Trust-weighted boost | 71.08% | 80.65% |
+| Norm-matched Adam | 71.52% | 80.59% |
+| Fixed 4× boost | 67.45% | 76.38% |
+
+Each method used seeds 0–3 to select its learning rate from six values between 0.001 and 0.3. All selected 0.03. The table averages seeds 4–7. Every 32 updates we evaluate the probability assigned to the correct action on 4,096 held-out contexts. The first column weights all 12 checkpoints equally. Timing includes evaluation and synchronization, so these reward differences alone cannot establish a wall-clock speedup.
+
+## Reproduce
+
+Summarize the [192 recorded runs](results/cpu.jsonl) using only the Python standard library.
+
+```sh
+python summarize.py results/cpu.jsonl
+```
+
+To rerun the experiment, install PyTorch in a Python environment. The recorded CPU sweep used Python 3.12.15 and PyTorch 2.15.0.
+
+```sh
+python -m pip install torch
+python pilot.py cpu > rerun.jsonl
+python summarize.py rerun.jsonl
+```
+
+For the larger experiment use a CUDA-enabled PyTorch build and run `python pilot.py cuda > gpu.jsonl`. This changes the task size as well as the device.
+
+| Configuration | Features | Actions | Batch | Updates |
+| --- | ---: | ---: | ---: | ---: |
+| CPU | 96 | 16 | 256 | 384 |
+| CUDA | 1,024 | 128 | 4,096 | 1,024 |
+
+## How the control works
+
+A fixed rank-eight teacher picks the winning action for each Gaussian context. A linear softmax policy samples one action and receives a binary reward. REINFORCE uses a chance-level baseline. The low-rank teacher deliberately favors persistent structure.
+
+After 32 warmup steps, we take the top eight singular vector pairs of Adam’s first moment every 32 steps. For each pair, project fresh gradients onto its rank-one matrix. Track the positive part of the moving mean divided by the root mean square, with smoothing coefficient 0.15. Reset both statistics when the basis changes.
+
+The trust variant multiplies each corresponding component of the Adam step by `1 + 3 × trust`. The fixed variant always uses 4×. The norm control computes the hypothetical boosted step on its own trajectory, then takes a step of that length in the original Adam direction. This isolates what changing the direction adds beyond adaptive step length.
