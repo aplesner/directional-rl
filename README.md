@@ -1,6 +1,6 @@
 # Directional updates for noisy policy gradients
 
-Does amplifying persistent directions help beyond taking a longer Adam step? In this small contextual bandit, **matching the step length beat the directional update on all four held-out seeds** for average reward across training. At the final checkpoint the two methods were nearly tied.
+Does amplifying persistent directions help beyond taking a longer Adam step? In both contextual bandit sweeps, **matching the step length beat the directional update on all four held-out seeds** for average reward across training. The two methods finished nearly tied in the small sweep. In the larger sweep, plain Adam also beat the directional update on every held-out seed.
 
 This is an independent implementation inspired by [@ar0cket1’s proposal](https://x.com/ar0cket1/status/2133476296772792375) and [technical sketch](https://x.com/ar0cket1/status/2133468489310429216). The trust rule and experimental setup are my own approximations. The results cover a synthetic task only. They do not establish whether the method speeds up language-model RL.
 
@@ -15,12 +15,26 @@ This is an independent implementation inspired by [@ar0cket1’s proposal](https
 
 Each method used seeds 0–3 to select its learning rate from six values between 0.001 and 0.3. All selected 0.03. The table averages seeds 4–7. Every 32 updates we evaluate the probability assigned to the correct action on 4,096 held-out contexts. The first column weights all 12 checkpoints equally. Timing includes evaluation and synchronization, so these reward differences alone cannot establish a wall-clock speedup.
 
+## GPU results
+
+The [128-action sweep](results/gpu.jsonl) used the same six learning rates and seed split as the CPU sweep. All methods selected 0.01. We averaged 32 checkpoints per run. Feature dimension, batch size and training length also changed, so the two experiments cannot isolate the effect of action count.
+
+| Update | Mean reward | Final reward | Seconds per run |
+| --- | ---: | ---: | ---: |
+| Adam | 51.47% | 62.13% | 0.213 |
+| Trust-weighted boost | 47.64% | 58.64% | 0.483 |
+| Norm-matched Adam | 51.83% | 62.13% | 0.534 |
+| Fixed 4× boost | 41.79% | 51.83% | 0.487 |
+
+Trust weighting improved on the fixed boost across all four evaluation seeds. It trailed norm matching by 4.10, 4.50, 3.76 and 4.37 percentage points respectively, and also trailed plain Adam on every seed. The trust implementation spent about 104 ms per run refreshing the basis. These short runs include evaluation and synchronization. The norm control pays for the directional computation to match its length.
+
 ## Reproduce
 
-Summarize the [192 recorded runs](results/cpu.jsonl) using only the Python standard library.
+Summarize the [CPU runs](results/cpu.jsonl) and GPU runs (192 each) using only the Python standard library.
 
 ```sh
 python summarize.py results/cpu.jsonl
+python summarize.py results/gpu.jsonl
 ```
 
 To rerun the experiment, install PyTorch in a Python environment. The recorded CPU sweep used Python 3.12.15 and PyTorch 2.15.0.
