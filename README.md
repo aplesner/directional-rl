@@ -4,6 +4,8 @@ Does amplifying persistent directions help beyond taking a longer Adam step? In 
 
 This is an independent implementation inspired by [@ar0cket1’s proposal](https://x.com/ar0cket1/status/2133476296772792375) and [technical sketch](https://x.com/ar0cket1/status/2133468489310429216). The trust rule and experimental setup are my own approximations. The results cover a synthetic task only. They do not establish whether the method speeds up language-model RL.
 
+**[Follow-up experiments on 12 fresh seeds](followup/)** · The 128-action task showed a 1.33-point lead after 32 boosted updates. Even after switching back to Adam, the lead became a 1.53-point deficit 32 updates later. See the early stopping, persistent trust and gradient diagnostics across 312 runs.
+
 ## CPU results
 
 | Update | Mean reward across checkpoints | Final reward |
