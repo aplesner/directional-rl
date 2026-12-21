@@ -6,6 +6,8 @@ This is an independent implementation inspired by [@ar0cket1’s proposal](https
 
 **[Follow-up experiments on 12 fresh seeds](followup/)** · The 128-action task showed a 1.33-point lead after 32 boosted updates. Even after switching back to Adam, the lead became a 1.53-point deficit 32 updates later. See the early stopping, persistent trust and gradient diagnostics across 312 runs.
 
+[Download the standalone HTML report](https://raw.githubusercontent.com/aplesner/directional-rl/main/directional-rl-report.html) and open it locally. To regenerate the charts from the recorded follow-up data, run `python build_report.py` with NumPy installed.
+
 ## CPU results
 
 | Update | Mean reward across checkpoints | Final reward |
