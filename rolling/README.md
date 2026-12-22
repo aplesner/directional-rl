@@ -129,3 +129,35 @@ With a 12-step window, including the current batch gave high-ranked modes a 24.9
 The revised rule reached final rewards of 39.82% and 38.86%, against 40.03% and 40.28% for Adam. Refreshing the SVD each step took 1.09 and 1.11 seconds per run versus 0.48 and 0.50 for a 32-step refresh, and 0.14 and 0.15 for Adam. The extra computation has no demonstrated payoff here. These short runs include diagnostic and evaluation costs.
 
 The original large linear task could not initialize with the small teacher dimensions. Both neural outputs were already complete. The correction uses the configured linear input and action counts and leaves both neural models unchanged. Regression checks cover both linear shapes and their initial reward.
+
+## Linear GPU replication and cross-model findings
+
+All 408 GPU trials passed validation. Each of three model configurations has eight seeds and 17 methods. The 131,072-weight linear benchmark ran separately after the teacher shape fix. The same seeds are reused across configurations. Compare methods within each task because the neural and linear tasks have different data, actions and training budgets.
+
+| 128-action linear policy | Mean reward | Final reward | Seconds per run |
+| --- | ---: | ---: | ---: |
+| Adam | 52.74% | 63.69% | 0.225 |
+| Original rule | 49.21% | 60.05% | 0.656 |
+| Revised rolling rule | 52.35% | 62.85% | 2.356 |
+| Length control | 52.83% | 63.69% | 2.351 |
+| Refresh every 32 steps | 52.54% | 63.34% | 0.793 |
+| Reset at 32-step refresh | 52.51% | 63.26% | 0.788 |
+
+- **History and timing.** A 128-step rolling history gained 0.33 points over 12 (paired 95% interval +0.12 to +0.54) and 0.20 over 48 (−0.02 to +0.42). At a 32-step refresh, retaining history gained only 0.03 points over resetting (−0.12 to +0.17). Excluding the current batch changed mean reward by −0.09 points (−0.26 to +0.08) at window 128. At window 12 the incoming sign gap fell from 41.5 to 0.03 points when the current batch was excluded. The contaminated diagnostic vastly overstated predictiveness.
+- **Cap and refresh.** Maximum multipliers of 1.10, 1.25, 1.50, 2 and 4 yielded 52.53%, 52.35%, 52.09%, 51.42% and 46.51% mean reward. At 2× and 4× the respective length controls scored 52.85% and 52.55%. Refreshing every step instead of every 32 cost about three times as much and reduced mean reward by 0.19 points (−0.37 to −0.01).
+- **Overall.** The revised version beat the original by 3.14 points on the linear task, but lost 0.39 points to Adam and 0.48 to length matching. Across the three GPU configurations it beat the original on every seed. It trailed plain Adam in mean reward on all three configurations and took roughly 7.6–10.5 times as long. Smaller caps consistently reduced harm. These tests do not support paying for per-step SVD for these policies.
+
+Run `python analyze.py cuda--1.jsonl cuda-4096.jsonl cuda-8192.jsonl` from this folder to validate and reproduce all GPU comparisons.
+
+## CPU-only schedule replay
+
+We took the 2× length control's recorded norm ratios from GPU seeds 500–507. For each width we averaged the ratios over seeds and layers in each 32-step block. On the existing four CPU pilot seeds 410–413 we multiplied Adam's learning rate by this fixed schedule. The first 32 steps were unchanged. We compared with a constant multiplier equal to the schedule's post-warmup mean. Neither CPU variant computes singular vectors. This is exploratory because the rule was chosen after seeing the GPU and CPU pilot results.
+
+| Weights | Adam | Constant multiplier | Replayed schedule |
+| --- | ---: | ---: | ---: |
+| 524,288 | 30.72% (40.53%) | 31.21% (40.03%) | 31.36% (39.89%) |
+| 1,048,576 | 31.73% (40.57%) | 31.37% (39.31%) | 31.89% (39.09%) |
+
+Values are mean checkpoint reward (final reward). The schedule rose from 1× to about 1.29× after warmup and tapered to 1.12×. Its mean advantage over plain Adam was +0.64 points (95% interval −0.13 to +1.40) and +0.16 (−0.86 to +1.18), respectively. Final reward was lower at both widths. Relative to the constant multiplier, replay gained 0.15 and 0.52 points on average. Neither contrast clearly isolates a schedule benefit with four paired seeds. A useful next test would decay below the base rate late in training and compare against a tuned ordinary schedule.
+
+Run `python replay.py > rerun-replay.jsonl` on CPU to reproduce the [16 runs](replay.jsonl). The saved Adam controls are in the two pilot files. Compare rewards within seed and avoid comparing elapsed times between sessions.
