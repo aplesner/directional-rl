@@ -1,16 +1,24 @@
 # Directional updates for noisy policy gradients
 
-Does amplifying persistent directions help beyond taking a longer Adam step? In both contextual bandit sweeps, **matching the step length beat the directional update on all four held-out seeds** for average reward across training. The two methods finished nearly tied in the small sweep. In the larger sweep, plain Adam also beat the directional update on every held-out seed.
+Does amplifying persistent gradient directions help beyond taking a longer Adam step? In the latest three-seed CPU study, the clearest gain came on a small linear policy with a fixed target and heavy gradient noise. There, changing direction beat matching the step length by **0.47 percentage points** of mean reward. When the target changed every 64 steps, that gap shrank to **0.03 points**.
 
-This is an independent implementation inspired by [@ar0cket1’s proposal](https://x.com/ar0cket1/status/2133476296772792375) and [technical sketch](https://x.com/ar0cket1/status/2133468489310429216). The trust rule and experimental setup are my own approximations. The results cover a synthetic task only. They do not establish whether the method speeds up language-model RL.
+On the two neural policies, **using the extra batch to train Adam beat using it to score directions** by 6.47 and 6.14 points at the same sample budget. With a single batch, a simple cosine learning-rate schedule came within 0.08 points of the adaptive rule at both sizes.
 
-**[Follow-up experiments on 12 fresh seeds](followup/)** · The 128-action task showed a 1.33-point lead after 32 boosted updates. Even after switching back to Adam, the lead became a 1.53-point deficit 32 updates later. See the early stopping, persistent trust and gradient diagnostics across 312 runs.
+This is an independent implementation inspired by [@ar0cket1’s proposal](https://x.com/ar0cket1/status/2133476296772792375) and [technical sketch](https://x.com/ar0cket1/status/2133468489310429216). The trust rule and experimental setup are my own approximations. All tasks are synthetic contextual bandits. They do not establish whether the method speeds up language-model RL.
 
-[Download the standalone HTML report](https://raw.githubusercontent.com/aplesner/directional-rl/main/directional-rl-report.html) and open it locally. To regenerate the charts from the recorded follow-up data, run `python build_report.py` with NumPy installed.
+[Download the standalone HTML report](https://raw.githubusercontent.com/aplesner/directional-rl/main/directional-rl-report.html) and open it locally to explore learning curves and paired differences by seed. Run `python build_report.py` with NumPy installed to regenerate it from the recorded data.
 
-**[Rolling trust and neural scaling](rolling/)** · A lagged window, per-step SVD, smaller boosts and two trainable neural policy sizes. Includes the comparison plan and independent CPU checks.
+## Studies
 
-## CPU results
+- **[Independent scoring, adaptive rates and controlled noise](cpu/)** · 144 CPU runs, three paired seeds per configuration. The noise study varied both the amount of gradient noise and how long the target stayed fixed.
+- **[Rolling trust and neural scaling](rolling/)** · 408 GPU runs plus CPU checks. Reducing the maximum boost and using recent history improved on the original rule in all three GPU configurations. Adam still had higher average reward in each.
+- **[Early boosts, persistent trust and gradient diagnostics](followup/)** · 312 runs, 12 paired seeds. On the 128-action task, a 1.33-point lead after 32 boosted updates became a 1.53-point deficit 32 updates later, even after switching back to Adam.
+
+## Original pilots
+
+In the two initial sweeps, matching the step length beat the directional update on all four held-out seeds for average reward across training. The two methods finished nearly tied in the small sweep. In the larger sweep, plain Adam also beat the directional update on every held-out seed.
+
+### CPU results
 
 | Update | Mean reward across checkpoints | Final reward |
 | --- | ---: | ---: |
@@ -21,7 +29,7 @@ This is an independent implementation inspired by [@ar0cket1’s proposal](https
 
 Each method used seeds 0–3 to select its learning rate from six values between 0.001 and 0.3. All selected 0.03. The table averages seeds 4–7. Every 32 updates we evaluate the probability assigned to the correct action on 4,096 held-out contexts. The first column weights all 12 checkpoints equally. Timing includes evaluation and synchronization, so these reward differences alone cannot establish a wall-clock speedup.
 
-## GPU results
+### GPU results
 
 The [128-action sweep](results/gpu.jsonl) used the same six learning rates and seed split as the CPU sweep. All methods selected 0.01. We averaged 32 checkpoints per run. Feature dimension, batch size and training length also changed, so the two experiments cannot isolate the effect of action count.
 
@@ -34,7 +42,7 @@ The [128-action sweep](results/gpu.jsonl) used the same six learning rates and s
 
 Trust weighting improved on the fixed boost across all four evaluation seeds. It trailed norm matching by 4.10, 4.50, 3.76 and 4.37 percentage points respectively, and also trailed plain Adam on every seed. The trust implementation spent about 104 ms per run refreshing the basis. These short runs include evaluation and synchronization. The norm control pays for the directional computation to match its length.
 
-## Reproduce
+### Reproduce the pilots
 
 Summarize the [CPU runs](results/cpu.jsonl) and GPU runs (192 each) using only the Python standard library.
 
@@ -58,7 +66,7 @@ For the larger experiment use a CUDA-enabled PyTorch build and run `python pilot
 | CPU | 96 | 16 | 256 | 384 |
 | CUDA | 1,024 | 128 | 4,096 | 1,024 |
 
-## How the control works
+### How the original control works
 
 A fixed rank-eight teacher picks the winning action for each Gaussian context. A linear softmax policy samples one action and receives a binary reward. REINFORCE uses a chance-level baseline. The low-rank teacher deliberately favors persistent structure.
 
