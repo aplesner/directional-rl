@@ -1,5 +1,6 @@
 """Validate all trial keys and compute paired effects, in reward percentage points."""
 import json
+import math
 from pathlib import Path
 import sys
 import numpy as np
@@ -16,9 +17,32 @@ comparisons = [
 ]
 
 
+def expected_config(method):
+    if method == "adam":
+        return None
+    caps = {"cap110": 1.10, "cap150": 1.50, "cap200": 2., "length200": 2.,
+            "cap400": 4., "length400": 4., "legacy": 4., "legacy_lag": 4.}
+    return dict(
+        cap=caps.get(method, 1.25),
+        window={"short":12, "current12":12, "medium":48}.get(method,128),
+        current=method in ("current", "current12", "legacy"),
+        ema=method in ("legacy", "legacy_lag"),
+        control=method.startswith("length"),
+        refresh=32 if method in ("stale", "reset", "legacy", "legacy_lag") else 1,
+        reset=method in ("reset", "legacy", "legacy_lag"),
+    )
+
+
 def analyze(path):
+    if not __debug__:
+        raise RuntimeError("Enable assertions for data validation.")
     rows = [json.loads(line) for line in Path(path).read_text().splitlines()]
+    if not rows:
+        raise ValueError(f"{path} contains no complete runs")
     w = rows[0]["width"]
+    assert w in (0, -1, 4096, 8192)
+    if Path(path).name.startswith("cuda-"):
+        assert rows[0]["device"] == "cuda" and Path(path).name == f"cuda-{w}.jsonl"
     pilot = Path(path).name.startswith("pilot-")
     seeds = range(410,414) if pilot else range(500,508) if w else range(200,212)
     chosen = ["adam", "rolling", "length", "legacy"] if pilot else names
@@ -28,12 +52,17 @@ def analyze(path):
     keys = {(s,m) for s in seeds for m in chosen}
     assert len(rows) == len(keys) and {(r["seed"],r["method"]) for r in rows} == keys
     for r in rows:
+        assert r["config"] == expected_config(r["method"]), (r["method"], r["config"])
+        assert r["torch"] == rows[0]["torch"] and math.isfinite(r["seconds"])
         assert (r["width"],r["params"],r["lr"],r["steps"]) == (w,params,lr,steps)
         assert r["device"] == rows[0]["device"] and r["seconds"] > 0
         assert len(r["history"]) == steps//32 and all(0 <= v <= 1 for v in r["history"])
-        if r["method"] != "adam":
+        if r["method"] == "adam":
+            assert r["stats"] == []
+        else:
             d = np.array(r["stats"])
             assert d.shape == (steps//32-1,4) and np.isfinite(d).all()
+            assert np.all((d[:, [0,2,3]] >= 0) & (d[:, [0,2,3]] <= 1))
             assert d[:,1].min() >= .9999 and d[:,1].max() <= r["config"]["cap"] + .001
     def get(m, field):
         return np.array([next(r[field] for r in rows if r["seed"]==s and r["method"]==m) for s in seeds])
