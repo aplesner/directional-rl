@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+import analyze_noise
 from analyze import load
 
 
@@ -46,5 +47,28 @@ def check(source):
     print(f"Validated {len(rows)} CPU records and rejected 11 malformed inputs.")
 
 
+def check_noise(source):
+    rows = list(analyze_noise.load(source).values())
+    i = next(i for i, r in enumerate(rows) if r["method"] == "adam" and r["seed"] == 610
+             and r["study"] == "linear" and r["lr"] == .03)
+
+    def edit(**changes):
+        return rows[:i] + [dict(rows[i], **changes)] + rows[i+1:]
+
+    broken = [rows[1:], rows + rows[:1], edit(samples=1), edit(history=[.1] * 11),
+              edit(history=[.5] * 12), edit(seed=999)]
+    with TemporaryDirectory() as folder:
+        path = Path(folder) / "test.jsonl"
+        for records in broken:
+            path.write_text("".join(json.dumps(r) + "\n" for r in records))
+            try:
+                analyze_noise.load(path)
+            except AssertionError:
+                continue
+            raise RuntimeError("Noise validation accepted an invalid run")
+    print(f"Validated {len(rows)} noise records and rejected {len(broken)} malformed inputs.")
+
+
 if __name__ == "__main__":
     check(Path(__file__).with_name("results.jsonl"))
+    check_noise(Path(__file__).with_name("noise.jsonl"))

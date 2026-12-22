@@ -1,6 +1,6 @@
 # CPU experiments with three paired seeds
 
-[Raw results](results.jsonl) · [Standalone HTML report](https://raw.githubusercontent.com/aplesner/directional-rl/main/directional-rl-report.html) · [Earlier rolling study](../rolling/)
+[Raw results](results.jsonl) · [Standalone HTML report](https://raw.githubusercontent.com/aplesner/directional-rl/main/directional-rl-report.html) · [Earlier rolling study](../rolling/) · [Follow-up: noise, pooling and boost size](NOISE.md)
 
 ## What we measured
 
@@ -75,7 +75,7 @@ These four methods share the first 32 Adam updates and adjust the rate from step
 
 The 16-action linear policy has 96 inputs, a rank-eight teacher and an Adam rate of 0.03. The teacher either stays fixed or is redrawn every 64 steps after evaluation. We retain all weights, Adam moments and trust history across changes. Each checkpoint measures reward on the teacher just trained on.
 
-We add isotropic Gaussian noise to each sampled gradient before any optimizer computation. Conditional on the gradient, the expected squared norm of the added noise equals the squared gradient norm times the squared noise level (0, 1 or 4). Level zero still has ordinary minibatch and action-sampling noise. The second stream receives an independent noise draw. Only the neural experiment includes pooled Adam, so the noise grid cannot say whether collecting extra data for scoring beats simply training on it.
+We add isotropic Gaussian noise to each sampled gradient before any optimizer computation. Conditional on the gradient, the expected squared norm of the added noise equals the squared gradient norm times the squared noise level (0, 1 or 4). Level zero still has ordinary minibatch and action-sampling noise. The second stream receives an independent noise draw. The [follow-up](NOISE.md) adds pooled Adam and tuned learning rates to this grid.
 
 ## Reproduce
 

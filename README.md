@@ -10,6 +10,7 @@ This is an independent implementation inspired by [@ar0cket1’s proposal](https
 
 ## Studies
 
+- **[Noise, pooling and boost size](cpu/NOISE.md)** · 4,380 CPU runs with rates tuned per method. Training on a second batch beat using it to score directions. Under heavy noise a 4× boost beat tuned Adam by 3.76 points on the linear policy, but lost by 2.48 on a 524K-weight neural policy.
 - **[Independent scoring, adaptive rates and controlled noise](cpu/)** · 144 CPU runs, three paired seeds per configuration. The noise study varied both the amount of gradient noise and how long the target stayed fixed.
 - **[Rolling trust and neural scaling](rolling/)** · 408 GPU runs plus CPU checks. Reducing the maximum boost and using recent history improved on the original rule in all three GPU configurations. Adam still had higher average reward in each.
 - **[Early boosts, persistent trust and gradient diagnostics](followup/)** · 312 runs, 12 paired seeds. On the 128-action task, a 1.33-point lead after 32 boosted updates became a 1.53-point deficit 32 updates later, even after switching back to Adam.

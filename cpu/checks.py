@@ -43,6 +43,30 @@ def check_shadow():
     assert len(seen) == 384
 
 
+def check_pooled_rule():
+    # The boosted pooled arm must score past averages of both batches, never the current one.
+    a = Policy(620, 0, "cpu")
+    b = copy(a)
+    b.rng = torch.Generator().manual_seed(2_000_620)
+    active, seen, original = Policy(620, 0, "cpu"), [], Layer.update
+
+    def audit(layer, step, g):
+        a.weights = b.weights = active.weights
+        expected = (a.gradients()[0] + b.gradients()[0]) * .5
+        assert torch.equal(g, expected)
+        if step == 100:
+            assert torch.equal(layer.hist[:layer.filled], torch.stack(seen))
+        seen.append(expected)
+        return original(layer, step, g)
+
+    with patch.object(study, "Policy", return_value=active), patch.object(Layer, "update", audit):
+        boosted = run(620, 0, "pooled", config=study.methods["rolling"])
+    assert len(seen) == 384
+    plain = run(620, 0, "pooled")
+    assert boosted["history"][0] == plain["history"][0]  # Shared 32-step warmup.
+    assert boosted["history"][1] != plain["history"][1] and boosted["ratio"] > 1
+
+
 def check_multipliers():
     factors = schedule(4096)
     for m in ("adaptive","cosine","flat","replay"):
@@ -64,6 +88,7 @@ def check_noise():
 if __name__ == "__main__":
     check_streams()
     check_shadow()
+    check_pooled_rule()
     check_multipliers()
     check_noise()
-    print("Independent streams, ring wrap, learning rates and noise scale passed.")
+    print("Independent streams, ring wrap, pooled trust, learning rates and noise scale passed.")

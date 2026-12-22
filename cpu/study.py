@@ -56,9 +56,10 @@ def multiplier(method, t, alignment, factors):
 
 
 @torch.no_grad()
-def run(seed, width, method, noise=0, period=0):
-    assert method in (NEURAL if width else NOISE)
-    assert not width or (noise == period == 0)
+def run(seed, width, method, noise=0, period=0, lr=None, config=None):
+    """config optionally applies a trust rule to the method's training batches."""
+    assert method in NEURAL
+    assert config is None or method in ("adam", "pooled")
     main = Policy(seed, width, "cpu")
     # Same parameters and task, separate contexts and action draws.
     second = copy(main)
@@ -66,11 +67,12 @@ def run(seed, width, method, noise=0, period=0):
     use_second = method in ("pooled", "shadow", "shadow_length")
     rng_a, rng_b, changes = [torch.Generator().manual_seed(seed + i * 1_000_000)
                              for i in (3, 4, 5)]
-    lr = .01 if width else .03
+    if lr is None:
+        lr = .01 if width else .03
     factors = schedule(width) if method in ("replay", "flat") else None
     rule = {"shadow": "rolling", "shadow_length": "length",
             "rolling": "rolling"}.get(method, "adam")
-    layers = [Layer(w, methods[rule]) for w in main.weights]
+    layers = [Layer(w, config or methods[rule]) for w in main.weights]
     history, ratios, trust, alignment = [], [], [], 0.
     main.reward().item()
     start = time.perf_counter()
