@@ -26,7 +26,7 @@ class Policy:
             self.scale = 1 / math.sqrt(width)
         else:
             # Preserve the exact RNG order and logits of the original pilot.
-            self.teacher = self._normal(96, 8) @ self._normal(8, 16)
+            self.teacher = self._normal(self.dim, 8) @ self._normal(8, self.actions)
             self.weights = [torch.zeros_like(self.teacher)]
         self.valid = self._normal(4096, self.dim)
         self.labels = self._labels(self.valid)

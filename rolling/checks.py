@@ -93,3 +93,13 @@ if prior.exists():
         result = run(0, 100, name, .03, 384, "cpu")
         gap = max(abs(a-b) for a,b in zip(reference[previous]["history"], result["history"], strict=True))
         print("Maximum absolute reward difference from the previous sweep", previous, gap)
+
+
+# Both linear benchmarks need a teacher matching the configured input and output.
+for width, dim, actions, batch in [(0, 96, 16, 256), (-1, 1024, 128, 4096)]:
+    policy = Policy(500, width, "cpu")
+    assert policy.batch == batch
+    assert policy.teacher.shape == policy.weights[0].shape == (dim, actions)
+    assert policy.gradients()[0].shape == (dim, actions)
+    torch.testing.assert_close(policy.reward(), torch.tensor(1.0 / actions))
+print("Linear benchmark shapes and initial rewards passed")

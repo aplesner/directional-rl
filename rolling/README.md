@@ -93,3 +93,39 @@ The incoming gradient sign gap between high- and low-trust modes was only 0.8 an
 ## Independent minibatch check
 
 [Compare incoming and fresh gradients on the same Adam trajectory](PROBES.md). With a 12-step window, including the current batch inflated the apparent ranking advantage by 23.8–34.0 percentage points across three policy sizes. The effect shrank with longer windows.
+
+## Neural GPU results · eight paired seeds
+
+Both neural sweeps completed all 136 trials each. These H100 runs use the same 17 settings at both widths. Values are mean held-out reward across the twelve checkpoints. Intervals below are paired across seeds 500–507. The widths share seeds, so the two sets of eight comparisons are dependent.
+
+| Update rule | 524,288 weights | 1,048,576 weights |
+| --- | ---: | ---: |
+| Adam | 30.56% | 31.52% |
+| Original rule | 27.19% | 28.73% |
+| Revised rolling rule, 1.25× | 30.33% | 30.90% |
+| Match 1.25× length | 30.96% | 31.40% |
+| 1.10× | 30.67% | 31.33% |
+| 1.50× | 29.80% | 30.14% |
+| 2× | 28.70% | 29.05% |
+| Match 2× length | 31.14% | 31.54% |
+| 4× | 24.88% | 25.90% |
+| Match 4× length | 30.43% | 30.92% |
+
+**Smaller boosts accounted for the clearest improvement.** Against the original rule, the revised version won on each of the eight seeds at both widths, gaining 3.15 and 2.17 percentage points. At fixed rolling settings, lowering the cap from 4× to 1.25× gained 5.45 and 5.00 points. At 4× the directional changes lost 5.55 and 5.02 points to length matching. Even the 1.25× version trailed its length controls by 0.62 and 0.50 points. The smallest cap came closest to Adam among the directional variants.
+
+| Paired effect in percentage points | 524,288 weights (95% interval) | 1,048,576 weights (95% interval) |
+| --- | ---: | ---: |
+| Revised minus Adam | −0.23 [−1.00, +0.55] | −0.61 [−1.13, −0.10] |
+| Revised minus length control | −0.62 [−1.16, −0.09] | −0.50 [−1.01, +0.003] |
+| 128 past gradients minus 12 | +0.31 [−0.27, +0.90] | +0.25 [−0.43, +0.94] |
+| 128 past gradients minus 48 | +0.15 [−0.16, +0.45] | +0.11 [−0.21, +0.43] |
+| Exclude current batch, 128 | +0.10 [−0.10, +0.29] | +0.005 [−0.29, +0.30] |
+| Exclude current batch, 12 | −0.04 [−0.26, +0.18] | +0.08 [−0.37, +0.53] |
+| Refresh every step minus every 32 | +0.01 [−0.65, +0.68] | −0.17 [−0.55, +0.21] |
+| Keep history minus reset at 32-step refresh | −0.09 [−0.51, +0.33] | −0.16 [−0.34, +0.01] |
+
+With a 12-step window, including the current batch gave high-ranked modes a 24.9 and 24.5 point sign agreement advantage over the bottom four. Excluding the batch reduced this to 2.2 and 0.9 points. This confirms measurement leakage, though removing it gave no clear reward gain. The [independent probes](PROBES.md) isolate this effect at fixed weights.
+
+The revised rule reached final rewards of 39.82% and 38.86%, against 40.03% and 40.28% for Adam. Refreshing the SVD each step took 1.09 and 1.11 seconds per run versus 0.48 and 0.50 for a 32-step refresh, and 0.14 and 0.15 for Adam. The extra computation has no demonstrated payoff here. These short runs include diagnostic and evaluation costs.
+
+The original large linear task could not initialize with the small teacher dimensions. Both neural outputs were already complete. The correction uses the configured linear input and action counts and leaves both neural models unchanged. Regression checks cover both linear shapes and their initial reward.
