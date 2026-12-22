@@ -8,6 +8,8 @@ This is an independent implementation inspired by [@ar0cket1’s proposal](https
 
 [Download the standalone HTML report](https://raw.githubusercontent.com/aplesner/directional-rl/main/directional-rl-report.html) and open it locally. To regenerate the charts from the recorded follow-up data, run `python build_report.py` with NumPy installed.
 
+**[Rolling trust and neural scaling](rolling/)** · A lagged window, per-step SVD, smaller boosts and two trainable neural policy sizes. Includes the comparison plan and independent CPU checks.
+
 ## CPU results
 
 | Update | Mean reward across checkpoints | Final reward |
