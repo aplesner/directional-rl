@@ -89,3 +89,7 @@ These are separate checks on seeds 410–413. They do not enter tuning or the pl
 The revised rule recovered 2.42 and 2.36 percentage points over the original, winning on each of the four paired seeds at both widths. Against Adam the differences were −0.21 points (95% interval −1.01 to +0.59) and −1.23 (−2.11 to −0.35). Against matching the proposed length they were −0.09 and −1.34. CPU elapsed times averaged 4.2 versus 1.4 seconds for rolling trust versus Adam on the smaller MLP, and 7.2 versus 2.3 seconds on the larger one. The intervention changes several things at once. The wider ablation grid is needed to attribute this improvement.
 
 The incoming gradient sign gap between high- and low-trust modes was only 0.8 and 0.4 percentage points for the revised rule in these pilots. High trust in the past did little to distinguish which modes would have positive projections on the next batch here.
+
+## Independent minibatch check
+
+[Compare incoming and fresh gradients on the same Adam trajectory](PROBES.md). With a 12-step window, including the current batch inflated the apparent ranking advantage by 23.8–34.0 percentage points across three policy sizes. The effect shrank with longer windows.
