@@ -65,10 +65,20 @@ def grid(part):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("grid", choices=("linear", "settings", "4096", "boost", "boost4096"))
+    parser.add_argument("grid", choices=("linear", "settings", "4096", "boost", "boost4096", "rank"))
     parser.add_argument("--part", type=int, default=0)
     parser.add_argument("--parts", type=int, default=1)
     args = parser.parse_args()
+    if args.grid == "rank":
+        # Does the large boost need a teacher whose rank matches its eight directions?
+        jobs = [(s, rank, lr, arm) for s in SEEDS for rank in (2, 4, 8, 16)
+                for lr in (.006, .01, .017, .03, .055)
+                for arm in ("adam", "cap200", "length200", "cap400", "length400")]
+        for seed, rank, lr, arm in jobs[args.part::args.parts]:
+            r = study.run(seed, 0, "adam", 4, 0, lr, BOOSTS[arm][1], rank)
+            r.update(study="rank", method=arm, rank=rank)
+            print(json.dumps(r, allow_nan=False), flush=True)
+        return
     jobs = [(s, *g) for s in SEEDS for g in grid(args.grid)]
     for seed, width, noise, period, lr, arm in jobs[args.part::args.parts]:
         method, config = BOOSTS.get(arm) or ("adam", SETTINGS[arm])

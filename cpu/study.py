@@ -56,11 +56,16 @@ def multiplier(method, t, alignment, factors):
 
 
 @torch.no_grad()
-def run(seed, width, method, noise=0, period=0, lr=None, config=None):
+def run(seed, width, method, noise=0, period=0, lr=None, config=None, rank=None):
     """config optionally applies a trust rule to the method's training batches."""
     assert method in NEURAL
     assert config is None or method in ("adam", "pooled")
     main = Policy(seed, width, "cpu")
+    if rank:
+        # Redraw the linear teacher at another rank. Contexts and action noise are unchanged.
+        draw = torch.Generator().manual_seed(seed + 6_000_000)
+        main.teacher = torch.randn(96, rank, generator=draw) @ torch.randn(rank, 16, generator=draw)
+        main.labels = main._labels(main.valid)
     # Same parameters and task, separate contexts and action draws.
     second = copy(main)
     second.rng = torch.Generator().manual_seed(seed + 2_000_000)

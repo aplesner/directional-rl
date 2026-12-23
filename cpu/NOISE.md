@@ -2,7 +2,7 @@
 
 [Raw results](noise.jsonl) · [Runner](noise.py) · [Analysis](analyze_noise.py) · [Earlier CPU study](README.md)
 
-The [first noise study](README.md#noise-and-persistence-results) had no pooled Adam control and used one learning rate tuned without added noise. These 4,380 CPU runs add both, and vary the trust settings under noise.
+The [first noise study](README.md#noise-and-persistence-results) had no pooled Adam control and used one learning rate tuned without added noise. These 4,980 CPU runs add both, and vary the trust settings under noise.
 
 Every method and learning rate runs on six seeds. Seeds 620–622 select the rate with the highest mean reward per method and condition. **All numbers below come from seeds 610–612**, with the paired difference per seed in brackets. Differences are percentage points of mean reward over 12 checkpoints. Three seeds are exploratory, and no correction is made for the number of comparisons.
 
@@ -35,7 +35,16 @@ At 4× noise the larger boost beats both tuned Adam and a step of the same lengt
 | 256 | 22.28% | −0.10 [−0.15, +0.98, −1.12] | −2.48 [−0.66, −2.49, −4.28] | −2.20 [−0.62, −5.12, −0.87] |
 | 512 | 23.27% | −0.42 [+0.06, −0.32, −1.00] | −2.49 [−1.00, −3.40, −3.07] | −3.99 [−3.88, −4.74, −3.35] |
 
-The linear task favors the method: its teacher has rank eight, the same as the number of directions the rule boosts. The neural teacher is nonlinear and has no such match. That could explain the difference, but these runs do not test it.
+**The gain is largest when the target is simple.** We redrew the linear teacher at four ranks and tuned each method again at 4× noise ([600 runs](rank.jsonl)). The rule always boosts eight directions, and 16 is full rank.
+
+| Teacher rank | Adam | 4× − Adam | 4× − its length control |
+| ---: | ---: | ---: | ---: |
+| 2 | 42.87% | +7.36 [+8.23, +5.90, +7.93] | +6.45 [+6.93, +4.69, +7.73] |
+| 4 | 38.82% | +4.08 [+4.63, +3.81, +3.80] | +3.53 [+3.86, +3.21, +3.51] |
+| 8 | 34.00% | +3.65 [+3.67, +3.40, +3.87] | +2.17 [+1.97, +1.88, +2.66] |
+| 16 | 29.75% | +3.08 [+3.15, +2.54, +3.53] | +1.60 [+1.77, +1.28, +1.75] |
+
+A matching rank is not required, but the gain falls as the signal spreads over more directions. The neural policies may sit further along that trend. We did not measure the rank of their signal.
 
 **Window, SVD timing and the current batch mattered little.** One change at a time from the 1.25× rule with a 128-step window and an SVD every step, on the linear policy with one batch:
 
@@ -62,9 +71,9 @@ Refreshing the SVD every step gained about 0.3 points on every seed, with and wi
 ```sh
 python cpu/analyze_noise.py
 python cpu/check_analysis.py
-for grid in linear settings 4096 boost boost4096; do
+for grid in linear settings 4096 boost boost4096 rank; do
   python cpu/noise.py "$grid"
-done > rerun-noise.jsonl
+done > rerun-noise.jsonl  # Rows with study "rank" belong in rank.jsonl.
 ```
 
 `--part` and `--parts` split a grid across workers. The linear grids take minutes on one machine. The neural grids take about an hour of CPU time per 50 runs.

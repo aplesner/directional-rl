@@ -50,7 +50,15 @@ def modes(m):
         u, _, vh = torch.linalg.svd(m, full_matrices=False)
         return u[:, :8].contiguous(), vh[:8].T.contiguous()
     tall = m if m.size(0) >= m.size(1) else m.T
-    _, vec = torch.linalg.eigh(tall.T @ tall)
+    try:
+        _, vec = torch.linalg.eigh(tall.T @ tall)
+    except torch.linalg.LinAlgError:
+        # A collapsed policy earns no reward, so its momentum decays towards zero and the
+        # solver can fail. Modes do not depend on scale, so retry rescaled in float64.
+        assert m.isfinite().all()
+        t = tall.double().cpu()
+        t = t / t.abs().max().clamp_min(1e-300)
+        vec = torch.linalg.eigh(t.T @ t)[1].to(m)
     v = vec[:, -8:].flip(1)
     u = torch.nn.functional.normalize(tall @ v, dim=0)
     return (u, v) if m.size(0) >= m.size(1) else (v, u)
