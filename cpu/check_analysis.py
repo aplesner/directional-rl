@@ -47,28 +47,40 @@ def check(source):
     print(f"Validated {len(rows)} CPU records and rejected 11 malformed inputs.")
 
 
-def check_noise(source):
-    rows = list(analyze_noise.load(source).values())
+def check_noise(source, ranks=False):
+    loader = analyze_noise.load_ranks if ranks else analyze_noise.load
+    loader(source)
+    rows = [json.loads(line) for line in source.read_text().splitlines()]
     i = next(i for i, r in enumerate(rows) if r["method"] == "adam" and r["seed"] == 610
-             and r["study"] == "linear" and r["lr"] == .03)
+             and r["study"] == ("rank" if ranks else "linear") and r["lr"] == .03)
 
     def edit(**changes):
         return rows[:i] + [dict(rows[i], **changes)] + rows[i+1:]
 
     broken = [rows[1:], rows + rows[:1], edit(samples=1), edit(history=[.1] * 11),
-              edit(history=[.5] * 12), edit(seed=999)]
+              edit(history=[.5] * 12), edit(seed=999), edit(device="cuda"),
+              edit(history=[*rows[i]["history"][:-1], float("nan")]),
+              edit(width=4096), edit(seconds=-1), edit(trust=.1), edit(ratio=.9)]
+    if ranks:
+        broken.extend([edit(rank=3), edit(noise=1), edit(period=64), edit(study="boost")])
+    else:
+        switched = next(j for j, r in enumerate(rows) if r["period"] == 64)
+        h = rows[switched]["history"].copy()
+        h[1] = 1 - h[1]
+        broken.append(rows[:switched] + [dict(rows[switched], history=h)] + rows[switched+1:])
     with TemporaryDirectory() as folder:
         path = Path(folder) / "test.jsonl"
         for records in broken:
             path.write_text("".join(json.dumps(r) + "\n" for r in records))
             try:
-                analyze_noise.load(path)
+                loader(path)
             except AssertionError:
                 continue
-            raise RuntimeError("Noise validation accepted an invalid run")
-    print(f"Validated {len(rows)} noise records and rejected {len(broken)} malformed inputs.")
+            raise RuntimeError(f"Data validation accepted invalid {source.name} records")
+    print(f"Validated {len(rows)} records in {source.name} and rejected {len(broken)} malformed inputs.")
 
 
 if __name__ == "__main__":
     check(Path(__file__).with_name("results.jsonl"))
     check_noise(Path(__file__).with_name("noise.jsonl"))
+    check_noise(Path(__file__).with_name("rank.jsonl"), ranks=True)

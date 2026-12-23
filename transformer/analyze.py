@@ -1,4 +1,4 @@
-"""Select rates on seeds 0-2, then compare update rules on seeds 10-12."""
+"""Validate the three transformer studies and check sensitivity to rate and training budget."""
 import argparse
 import json
 from math import isfinite
@@ -15,21 +15,41 @@ CONTRASTS = [("rolling", "adam"), ("rolling", "legacy"), ("rolling", "length"), 
              ("rolling", "current"), ("rolling", "stale")]
 
 
-def load(path, sizes=(256, 512)):
+def records(path, *, report_starts=False):
+    """Check that each width/seed pair used a shared pretrained starting point."""
     if not __debug__:
         raise RuntimeError("Enable assertions for data validation.")
-    index = {}
+    starts = {}
     for line in Path(path).read_text().splitlines():
         r = json.loads(line)
+        history = r["history"]
+        assert r["layers"] == 4 and r["steps"] == 512
+        assert len(history) == 17 and all(isfinite(v) and 0 <= v <= 1 for v in history)
+        assert history[0] >= .2 and 0 < r["pretrain_steps"] <= 20000 and r["pretrain_steps"] % 10 == 0
+        key = r["d"], r["seed"]
+        start = r["pretrain_steps"], history[0]
+        first = starts.setdefault(key, start)
+        assert first == start, ("inconsistent pretraining", key)
+        yield r
+    if report_starts:
+        for d in sorted({k[0] for k in starts}):
+            for seeds in (TUNE, EVAL, FRESH):
+                group = [starts[d, s] for s in seeds if (d, s) in starts]
+                if group:
+                    steps, reward = zip(*group)
+                    print(f"width {d}, seeds {seeds[0]}-{seeds[-1]} before RL:"
+                          f" {mean(steps):g} supervised updates, {100*mean(reward):.2f}% reward")
+
+
+def load(path, sizes=(256, 512), *, report_starts=False):
+    index = {}
+    for r in records(path, report_starts=report_starts):
         key = r["d"], r["batch"], r["arm"], r["lr"], r["seed"]
         assert key not in index, key
-        assert len(r["history"]) == r["steps"] // 32 + 1 and all(isfinite(v) and 0 <= v <= 1 for v in r["history"])
         index[key] = r
     expected = {(d, b, a, lr, s) for d in sizes for lr in RATES for s in TUNE + EVAL
                 for b, arms in ((64, ARMS), (512, ARMS), (128, ["adam"]), (1024, ["adam"])) for a in arms}
     assert set(index) == expected, len(set(index) ^ expected)
-    for (d, b, a, lr, s), r in index.items():
-        assert r["history"][0] == index[d, 64, "adam", lr, s]["history"][0], "different starting policy"
     return index
 
 
@@ -64,16 +84,24 @@ def describe(index):
             for x, y in CONTRASTS if len(arms) > 1 else []:
                 print(f"  {x} - {y}: tuned {difference(tuned[x], tuned[y])}"
                       f"  at Adam's rate {difference(*(score(index, d, b, m, best['adam'], EVAL) for m in (x, y)))}")
+            # A common number of completions, keeping rates selected for the full horizon.
+            updates = 32768 // b
+            endpoint = [100 * index[d, b, "adam", best["adam"], s]["history"][updates // 32] for s in EVAL]
+            print(f"  Adam after 32,768 completions ({updates} updates): {mean(endpoint):.2f}%")
+            if "cap400" in arms:
+                for lr in RATES:
+                    pair = ("cap400", "length400")
+                    gap = difference(*(score(index, d, b, m, lr, EVAL) for m in pair))
+                    final = difference(*(score(index, d, b, m, lr, EVAL, True) for m in pair))
+                    print(f"  cap400 - length400 at {lr:g}: mean {gap}, final {final}")
 
 
-def load_confirmation(path):
+def load_confirmation(path, *, report_starts=False):
     """Eight fresh seeds at the rate selected above. Primary: rolling against adam and length at 12.6M."""
     index = {}
-    for line in Path(path).read_text().splitlines():
-        r = json.loads(line)
+    for r in records(path, report_starts=report_starts):
         key = r["d"], r["arm"], r["seed"]
         assert key not in index and (r["lr"], r["batch"], r["steps"]) == (3e-5, 512, 512), key
-        assert len(r["history"]) == 17 and all(isfinite(v) and 0 <= v <= 1 for v in r["history"])
         index[key] = r["history"]
     assert set(index) == {(d, a, s) for d in (256, 512) for a in CONFIRM for s in FRESH}
     return index
@@ -93,26 +121,22 @@ def confirm(index):
                       f" ahead on {sum(i > 0 for i in v)}/8")
 
 
-def load_large(path):
+def load_large(path, *, report_starts=False):
     """50M weights, 512 samples: six arms on seeds 10-12, four on 20-27, and two finer rates for three arms."""
     index = {}
-    for line in Path(path).read_text().splitlines():
-        r = json.loads(line)
+    for r in records(path, report_starts=report_starts):
         key = r["arm"], r["lr"], r["seed"]
         assert key not in index and (r["d"], r["batch"], r["steps"]) == (1024, 512, 512), key
-        assert len(r["history"]) == 17 and all(isfinite(v) and 0 <= v <= 1 for v in r["history"])
         index[key] = r["history"]
     three = ("adam", "length", "rolling")
     grid = [((1e-5, 3e-5), EVAL, (*three, "length400", "cap400", "stale")),
             ((1e-5, 3e-5), FRESH, (*three, "length400")), ((1.5e-5, 2e-5), (*EVAL, *FRESH), three)]
     assert set(index) == {(a, lr, s) for rates, seeds, arms in grid for lr in rates for s in seeds for a in arms}
-    for (a, lr, s), h in index.items():
-        assert h[0] == index["adam", 1e-5, s][0], "different starting policy"
     return index
 
 
-def large_score(index, arm, lr, seeds=FRESH):
-    return [100 * mean(index[arm, lr, s][1:]) for s in seeds]
+def large_score(index, arm, lr, seeds=FRESH, *, checkpoints=slice(1, None)):
+    return [100 * mean(index[arm, lr, s][checkpoints]) for s in seeds]
 
 
 def large_pick(index, arm):
@@ -132,20 +156,31 @@ def describe_large(index):
     for a in ("adam", "length", "rolling"):
         print(f"  {a:8} rate {large_pick(index, a):g}  seeds 10-12", *(f"{mean(large_score(index, a, lr, EVAL)):.2f}" for lr in LARGE_RATES),
               " seeds 20-27", *(f"{mean(large_score(index, a, lr)):.2f}" for lr in LARGE_RATES))
-    for lr in (1e-5, 3e-5):
-        for x, y in (("rolling", "length"), ("rolling", "adam"), ("length", "adam"), ("length400", "adam")):
+        lo, hi = (large_score(index, a, lr, EVAL) for lr in (1.5e-5, 2e-5))
+        margin = [x - y for x, y in zip(hi, lo, strict=True)]
+        print(f"    tuning margin 2e-5 minus 1.5e-5: {mean(margin):+.3f} {[round(x, 3) for x in margin]}")
+    for lr in LARGE_RATES:
+        for x, y in (("rolling", "length"), ("rolling", "adam"), ("length", "adam")):
             show(f"rate {lr:g} {x} - {y}", large_score(index, x, lr), large_score(index, y, lr))
+        if lr not in (1e-5, 3e-5):
+            continue
+        show(f"rate {lr:g} length400 - adam", large_score(index, "length400", lr), large_score(index, "adam", lr))
         for x, y in (("cap400", "length400"), ("stale", "adam")):
             print(f"  rate {lr:g} {x} - {y}, seeds 10-12: {difference(large_score(index, x, lr, EVAL), large_score(index, y, lr, EVAL))}")
     tuned = {a: large_score(index, a, large_pick(index, a)) for a in ("adam", "length", "rolling")}
     show("tuned rolling - adam", tuned["rolling"], tuned["adam"])
     show("tuned rolling - length", tuned["rolling"], tuned["length"])
     show("length400 at 1e-5 - tuned adam", large_score(index, "length400", 1e-5), tuned["adam"])
+    show("rolling at 1.5e-5 - tuned adam", large_score(index, "rolling", 1.5e-5), tuned["adam"])
+    for label, checkpoints in (("steps 32-256", slice(1, 9)), ("steps 288-512", slice(9, 17)),
+                               ("final", slice(16, 17))):
+        x, y = (large_score(index, a, 2e-5, checkpoints=checkpoints) for a in ("rolling", "adam"))
+        show(f"rate 2e-5 rolling - adam, {label}", x, y)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("path", nargs="?", type=Path, default=Path(__file__).with_name("results.jsonl"))
-    describe(load(parser.parse_args().path))
-    confirm(load_confirmation(Path(__file__).with_name("confirm.jsonl")))
-    describe_large(load_large(Path(__file__).with_name("large.jsonl")))
+    describe(load(parser.parse_args().path, report_starts=True))
+    confirm(load_confirmation(Path(__file__).with_name("confirm.jsonl"), report_starts=True))
+    describe_large(load_large(Path(__file__).with_name("large.jsonl"), report_starts=True))

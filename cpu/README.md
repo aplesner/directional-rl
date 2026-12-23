@@ -2,6 +2,8 @@
 
 [Raw results](results.jsonl) · [Standalone HTML report](https://raw.githubusercontent.com/aplesner/directional-rl/main/directional-rl-report.html) · [Earlier rolling study](../rolling/) · [Follow-up: noise, pooling and boost size](NOISE.md)
 
+**Update.** The [paired CPU controls](CONTROLS.md) now repeat the linear noise comparison with pooled Adam at the original rate on seeds 610–612. The [larger noise grids](NOISE.md) also tune rates. This page describes the original 144 runs.
+
 ## What we measured
 
 We ran 48 configurations with the same three seeds (610–612). The first two comparisons share the same Adam runs. The neural experiment has 2 widths × 9 methods × 3 seeds = 54 runs. The noise experiment has 2 teacher schedules × 3 noise levels × 5 methods × 3 seeds = 90 runs.

@@ -183,7 +183,8 @@ def main():
     done = set()
     if args.output and args.output.exists():
         done = {(r["seed"], r["batch"], r["lr"], r["arm"])
-                for r in map(json.loads, args.output.read_text().splitlines())}
+                for r in map(json.loads, args.output.read_text().splitlines())
+                if (r["d"], r["layers"], r["steps"]) == (args.d, args.layers, args.steps)}
     for seed in args.seeds:
         path = args.cache / f"{args.d}-{args.layers}-{args.start}-{seed}.pt"
         if args.pretrain_only:
