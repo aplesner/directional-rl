@@ -6,7 +6,7 @@ With 4× added noise and a fixed target, a 4× boost beat tuned Adam by **3.76 p
 
 On the two earlier neural policies, **using the extra batch to train Adam beat using it to score directions** by 6.47 and 6.14 points at the same sample budget. With a single batch, a simple cosine learning-rate schedule came within 0.08 points of the adaptive rule at both sizes.
 
-This is an independent implementation inspired by [@ar0cket1’s proposal](https://x.com/ar0cket1/status/2133476296772792375) and [technical sketch](https://x.com/ar0cket1/status/2133468489310429216). The trust rule and experimental setup are my own approximations. All tasks are synthetic contextual bandits. They do not establish whether the method speeds up language-model RL.
+This is an independent implementation inspired by [@ar0cket1’s proposal](https://x.com/ar0cket1/status/2133476296772792375) and [technical sketch](https://x.com/ar0cket1/status/2133468489310429216). The trust rule and experimental setup are my own approximations. The tasks are synthetic contextual bandits and three-digit addition. They do not establish whether the method speeds up language-model RL.
 
 [Download the standalone HTML report](https://raw.githubusercontent.com/aplesner/directional-rl/main/directional-rl-report.html) and open it locally to explore learning curves and paired differences by seed. Run `python build_report.py` with NumPy installed to regenerate it from the recorded data.
 

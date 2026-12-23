@@ -119,7 +119,8 @@ def describe(index):
                   f"  tuned {show(score(index,c,m,pick(index,c,m),EVAL), score(index,c,control,pick(index,c,control),EVAL))}")
 
 
-def rank_study(path=FOLDER / "rank.jsonl"):
+def load_ranks(path=FOLDER / "rank.jsonl"):
+    """Tuned evaluation scores per teacher rank and method."""
     ranks, rates = (2, 4, 8, 16), (.006, .01, .017, .03, .055)
     arms = ("adam", "cap200", "length200", "cap400", "length400")
     index = {}
@@ -130,9 +131,11 @@ def rank_study(path=FOLDER / "rank.jsonl"):
         index[key] = r
     assert set(index) == {("rank", k, 0, m, lr, s) for k in ranks for m in arms for lr in rates for s in TUNE + EVAL}
     RATES["rank"] = rates
-    for k in ranks:
-        c = "rank", k, 0
-        tuned = {m: score(index, c, m, pick(index, c, m), EVAL) for m in arms}
+    return {k: {m: score(index, ("rank", k, 0), m, pick(index, ("rank", k, 0), m), EVAL) for m in arms} for k in ranks}
+
+
+def rank_study():
+    for k, tuned in load_ranks().items():
         print(f"\n teacher rank {k}, 4x noise: adam {mean(tuned['adam']):.2f}")
         for a, b in (("cap200", "adam"), ("cap200", "length200"), ("cap400", "adam"), ("cap400", "length400")):
             print(f"  {a} - {b}: {show(tuned[a], tuned[b])}")

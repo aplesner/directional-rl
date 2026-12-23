@@ -9,7 +9,8 @@ from pathlib import Path
 import numpy as np
 
 sys.dont_write_bytecode = True
-from cpu import analyze
+from cpu import analyze, analyze_noise
+from transformer import analyze as scale
 
 
 ROOT = Path(__file__).resolve().parent
@@ -76,7 +77,7 @@ def paired_bound(rows):
     return max(.1, round(float(f"{extent * 1.15:.2g}"), 4))
 
 
-def paired_chart(rows, *, bound=None, left=160):
+def paired_chart(rows, *, bound=None, left=160, seeds=analyze.SEEDS):
     """Plot paired differences. Related charts can share an axis limit."""
     bound = paired_bound(rows) if bound is None else bound
     center = (left + 444) / 2
@@ -96,9 +97,9 @@ def paired_chart(rows, *, bound=None, left=160):
         paths.append(f'<text x="5" y="{ypos+5:.1f}">{escape(name)}</text>'
                      f'<line x1="{lo:.1f}" y1="{ypos+18:.1f}" x2="{hi:.1f}" y2="{ypos+18:.1f}" '
                      f'stroke="{color}" stroke-width="1.5" opacity=".6"/>')
-        for i_seed, (seed, val) in enumerate(zip(analyze.SEEDS, delta, strict=True)):
-            # Place the three seed markers on separate lines above the mean.
-            shift = (i_seed - 1.5) * 12
+        for i_seed, (seed, val) in enumerate(zip(seeds, delta, strict=True)):
+            # Place the seed markers on separate lines above the mean.
+            shift = i_seed * 24 / (len(delta) - 1) - 18
             paths.append(f'<circle cx="{x(val):.1f}" cy="{ypos+shift:.1f}" r="4" '
                          f'stroke="{color}" fill="white" stroke-width="1.8">'
                          f'<title>{escape(name)} · seed {seed} · {val:+.2f} pp</title></circle>')
@@ -240,6 +241,95 @@ def noise_table(groups):
     return out + "</tbody></table>"
 
 
+def scaling_section():
+    index = scale.load(ROOT / "transformer/results.jsonl")
+    fresh = scale.load_confirmation(ROOT / "transformer/confirm.jsonl")
+
+    def tuned(d, batch, arm):
+        return np.array(scale.score(index, d, batch, arm, scale.pick(index, d, batch, arm), scale.EVAL))
+
+    settings = [(256, 64, "3.2M · 64"), (256, 512, "3.2M · 512"), (512, 64, "12.6M · 64"), (512, 512, "12.6M · 512")]
+    large = [(name, ORANGE, tuned(d, b, "cap400") - tuned(d, b, "length400")) for d, b, name in settings]
+    mean = lambda d, arm: np.array([100 * np.mean(fresh[d, arm, s][1:]) for s in scale.FRESH])
+    checks = [(f"{size} · {name}", color, mean(d, "rolling") - mean(d, ref))
+              for d, size in ((512, "12.6M"), (256, "3.2M"))
+              for ref, name, color in (("adam", "vs Adam", INK), ("length", "vs length", BLUE))]
+    rows = ""
+    for d, b, name in settings:
+        base = tuned(d, b, "adam")
+        rows += f'<tr><th>{name}</th><td>{base.mean():.2f}%</td>' + "".join(
+            f"<td>{point_text((tuned(d, b, arm) - base).mean())}</td>"
+            for arm in ("rolling", "length", "stale", "legacy", "cap400")) + "</tr>"
+    first = (tuned(512, 512, "rolling") - tuned(512, 512, "adam")).mean()
+    return f"""
+<section id="scale"><div class="unit">02 &nbsp; / &nbsp; Scaling up</div>
+<h2>On transformers, the boost did not beat Adam</h2>
+<p>Two small transformers learn three-digit addition. We pretrain each to at least 20% accuracy, then run 512 RL updates in which
+it samples a four-digit answer and earns one only if every digit is right. Fewer samples per update means noisier gradients.</p>
+<p class="highlight">At 12.6M weights and 512 samples, the 1.25× boost first beat Adam by <strong>{point_text(first)} points</strong> on three seeds.
+On eight new seeds, in a test fixed in advance, it scored <strong>{point_text(checks[0][2].mean())}</strong> against Adam and
+<strong>{point_text(checks[1][2].mean())}</strong> against matching its step length.</p>
+<div class="grid">{card("Confirmation · 1.25× boost", "Eight new seeds, 512 samples · ○ per seed · ◆ average", paired_chart(checks, left=175, seeds=scale.FRESH))}
+{card("4× boost minus its length control", "By model and samples per update · three seeds", paired_chart(large, left=140, seeds=scale.EVAL))}</div>
+<div class="scroll"><table><thead><tr><th>Model · samples</th><th>Adam</th><th>1.25×</th><th>1.25× length only</th><th>SVD every 32</th><th>Original</th><th>4×</th></tr></thead>
+<tbody>{rows}</tbody></table></div>
+<p class="note">Differences from Adam in percentage points, from the first sweep with three seeds and a tuned rate per method.
+In the last row nearly every alternative beat Adam, which pointed to low Adam scores on those seeds.
+Mean reward averages 16 checkpoints on problems never used in training.</p></section>
+"""
+
+
+def boost_section():
+    index = analyze_noise.load(ROOT / "cpu/noise.jsonl")
+
+    def tuned(noise, arm, study="boost"):
+        c = study, noise, 0
+        return np.array(analyze_noise.score(index, c, arm, analyze_noise.pick(index, c, arm), analyze_noise.EVAL))
+
+    cap = [(f"{n}× noise", TEAL if n else ORANGE, tuned(n, "cap400") - tuned(n, "length400")) for n in (0, 1, 4)]
+    cap.append(("524k network", ORANGE, tuned(10, "cap400", "boost4096") - tuned(10, "length400", "boost4096")))
+    ranks = analyze_noise.load_ranks(ROOT / "cpu/rank.jsonl")
+    rank_rows = [(f"Rank {k}", TEAL, np.array(ranks[k]["cap400"]) - np.array(ranks[k]["adam"])) for k in ranks]
+    rows = ""
+    for noise in (0, 1, 4):
+        rows += f"<tr><th>{noise}×</th>"
+        for prefix, base in (("", "adam"), ("pooled_", "pooled")):
+            ref = tuned(noise, base)
+            rows += f"<td>{ref.mean():.2f}%</td>" + "".join(
+                f"<td>{point_text((tuned(noise, prefix + arm) - ref).mean())}</td>" for arm in ("rolling", "cap200", "cap400"))
+        rows += "</tr>"
+    gain, control = (tuned(4, "cap400") - tuned(4, "adam")).mean(), cap[2][2].mean()
+    return f"""
+<section id="boost"><div class="unit">03 &nbsp; / &nbsp; Boost size and noise</div>
+<h2>Large boosts pay off when the signal is simple and noisy</h2>
+<p>We tuned the learning rate separately for every method and noise level on a 16-action linear policy with a fixed target.
+The network row uses a 524k-weight policy at 10× noise.</p>
+<p class="highlight">At 4× noise, the 4× boost beat Adam by <strong>{point_text(gain)} points</strong> and a step of the same length by
+<strong>{point_text(control)}</strong>. On the network it lost to both.</p>
+<div class="grid">{card("4× boost minus its length control", "By noise level · ○ per seed · ◆ average", paired_chart(cap, left=140))}
+{card("4× boost minus Adam at 4× noise", "By rank of the linear teacher · 16 is full rank", paired_chart(rank_rows, left=100))}</div>
+<div class="scroll"><table><thead><tr><th>Noise</th><th>Adam</th><th>1.25×</th><th>2×</th><th>4×</th><th>Pooled Adam</th><th>1.25×</th><th>2×</th><th>4×</th></tr></thead>
+<tbody>{rows}</tbody></table></div>
+<p class="note">The left half uses 256 samples per update. The right half trains on both batches and compares with pooled Adam.
+Boost columns give differences in percentage points. With tuned rates and a fixed target, training on the second batch
+beat using it to score directions by 7 to 11 points.</p></section>
+"""
+
+
+FEEDBACK = """
+<section id="feedback"><div class="unit">01 &nbsp; / &nbsp; The feedback</div>
+<h2>What each suggestion changed</h2>
+<div class="scroll"><table class="feedback"><thead><tr><th>Suggestion</th><th>What we found</th></tr></thead><tbody>
+<tr><th>The boost is too big</th><td><strong>Yes on every neural policy.</strong> Large boosts lost to steps of the same length. Under heavy noise a 4× boost helped on the linear policy.</td></tr>
+<tr><th>The trust window is too short</th><td><strong>Little effect.</strong> 128 steps beat 12 slightly on the linear tasks. Going to 256 or 384 changed reward by under 0.1 points on the linear policy and had mixed effects on transformers.</td></tr>
+<tr><th>Trust includes the current batch</th><td><strong>Right about the metric.</strong> It inflated apparent predictiveness by 24 to 34 points with a 12-step window. Removing it had no consistent effect on reward.</td></tr>
+<tr><th>Keep a rolling window</th><td><strong>No clear effect alone.</strong> Keeping history instead of clearing it at each 32-step refresh changed reward by at most 0.2 points.</td></tr>
+<tr><th>Refresh the SVD every step</th><td><strong>Depends on the task.</strong> It gained 0.1 to 0.3 points on the small linear policy and nothing on neural policies, at a higher cost.</td></tr>
+<tr><th>The scale is too small</th><td><strong>We went from 1,536 to 12.6M weights.</strong> The gains on small linear policies did not carry over.</td></tr>
+</tbody></table></div></section>
+"""
+
+
 def new_report(groups):
     neural = [groups[w, 0, 0][0] for w in (4096, 8192)]
 
@@ -253,18 +343,18 @@ def new_report(groups):
     equal_actions = " and ".join(point_text((d["pooled"][:, 5] - d["adam"][:, -1]).mean())
                                  for d in neural)
     return f"""
-<header><span>Directional RL &nbsp; / &nbsp; Experiment notes</span><span>22 Dec 2026 · CPU study · 144 runs</span></header>
+<header><span>Directional RL &nbsp; / &nbsp; Experiment notes</span><span>23 Dec 2026</span></header>
 <h1>Which gradients can we trust?</h1>
-<p class="intro">On both neural policies, training on the second batch beat using it to score gradient directions
-by <strong>more than six percentage points</strong>. A simple cosine schedule kept pace with adaptive step sizes.
-Changing direction helped most on the noisy linear task with a fixed target.</p>
-<p class="note"><strong>Three paired seeds per setting.</strong> A policy samples one action and receives a binary reward for matching a synthetic teacher.
-Every 32 steps we measure the probability of a correct action on 4,096 held-out contexts. The mean gives each of 12 checkpoints equal weight.
-We reuse seeds across settings. These exploratory bandit results cannot establish a speedup for language-model RL.</p>
-<nav><a href="#trust">01 &nbsp; Independent trust</a><a href="#rates">02 &nbsp; Step size</a>
-<a href="#noise">03 &nbsp; Noise</a><a href="#prior">Earlier results ↓</a></nav>
-
-<section id="trust"><div class="unit">01 &nbsp; / &nbsp; Independent trust</div>
+<p class="intro">Boosting the directions that past gradients agree on helped a small linear policy learn from very noisy rewards.
+<strong>It gave no reliable gain on neural policies up to 12.6M weights</strong>, where plain Adam did as well or better.</p>
+<p class="note"><strong>How to read this.</strong> Each policy learns from sampled actions with a reward of zero or one. Every 32 updates we measure the
+probability of a correct answer on held-out inputs, and mean reward averages those checkpoints. A length control takes a step as long as the boosted one
+in Adam’s own direction. Most results use three paired seeds and are exploratory. None of the tasks involve a language model trained on text.</p>
+<nav><a href="#feedback">01 &nbsp; Feedback</a><a href="#scale">02 &nbsp; Scaling up</a><a href="#boost">03 &nbsp; Boost size</a>
+<a href="#trust">04 &nbsp; Independent trust</a><a href="#rates">05 &nbsp; Step size</a>
+<a href="#noise">06 &nbsp; Noise</a><a href="#prior">Earlier results ↓</a></nav>
+{FEEDBACK}{scaling_section()}{boost_section()}
+<section id="trust"><div class="unit">04 &nbsp; / &nbsp; Independent trust</div>
 <h2>Training on both batches worked better</h2>
 <p>After 32 steps, we extract eight directions from Adam’s previous momentum matrix in each layer. We increase the step along those directions by up to 25%.
 Trust measures consistency over up to 128 previous batches. The shared rule estimates trust from the training batches.
@@ -281,7 +371,7 @@ Seconds include evaluation and can vary by worker. Wins compare mean reward with
 After 98,304 actions, pooled Adam had taken 192 steps and ordinary Adam had taken 384.
 The reward gaps at that checkpoint were {equal_actions} points, with no consistent winner.</p></section>
 
-<section id="rates"><div class="unit">02 &nbsp; / &nbsp; Step size</div>
+<section id="rates"><div class="unit">05 &nbsp; / &nbsp; Step size</div>
 <h2>Cosine decay kept pace with adaptive step sizes</h2>
 <p>All four alternatives use plain Adam for 32 steps and then change the learning rate without computing singular vectors.
 Adaptive increases the rate by up to 30% based on a running average of past cosine similarities between each gradient and prior momentum.
@@ -294,7 +384,7 @@ with no clear gain at the final checkpoint.</p>
 <p class="note">All methods here use 256 samples per step and share the first comparison’s Adam baseline.
 At the same average multiplier, replay minus constant yielded {paired("replay","flat")} points.</p></section>
 
-<section id="noise"><div class="unit">03 &nbsp; / &nbsp; Controlled noise</div>
+<section id="noise"><div class="unit">06 &nbsp; / &nbsp; Controlled noise</div>
 <h2>Direction helped more when the target stayed fixed</h2>
 <p>A 16-action linear policy learns from one teacher throughout or switches teachers after every 64th step, immediately after evaluation.
 Noise levels give the root mean square magnitude of added Gaussian noise relative to the raw gradient norm.
@@ -311,7 +401,7 @@ Each circle marks a seed and each diamond marks the three-seed mean.</p>
 Positive values favor the alternative. Hover over a cell for the number of paired wins.</p>
 {noise_table(groups)}
 <p class="note">The 128-step history can include gradients from previous teachers. All six conditions reuse seeds.
-Only the neural study compares scoring a second batch with training on it.</p></section>
+This study used one learning rate for every method. <a href="#boost">Section 03</a> tunes them and adds pooled Adam.</p></section>
 
 <section id="prior"><div class="unit">Earlier results &nbsp; / &nbsp; 408 GPU runs</div>
 <h2>Why we tested smaller steps</h2>
@@ -437,6 +527,10 @@ td,th{text-align:right;border-bottom:1px solid #e0e6df;padding:7px 2px}
 th{text-align:left;font-weight:500}
 thead th{text-align:right;font-size:13px;color:#506460}
 thead th:first-child{text-align:left}
+.feedback td{text-align:left;padding-left:14px}
+.feedback th{vertical-align:top}
+.feedback th:first-child{width:27%}
+.feedback thead th:last-child{text-align:left;padding-left:14px}
 .earlier td:last-child{color:#b64020;font-weight:600}
 .switch{display:flex;gap:3px;background:#e6ece6;padding:4px;border-radius:8px}
 label{cursor:pointer;padding:5px 13px;border-radius:5px;font-size:14px}
@@ -505,6 +599,7 @@ section{margin-top:15px;padding-top:10px}
 FOOTER = """
 <footer><span>Independent work inspired by <a href="https://x.com/ar0cket1/status/2133468489310429216">@ar0cket1</a></span>
 <span>Code and data &nbsp;
+<a href="https://github.com/aplesner/directional-rl/tree/main/transformer">Transformers ↗</a> &nbsp;
 <a href="https://github.com/aplesner/directional-rl/tree/main/cpu">CPU study ↗</a> &nbsp;
 <a href="https://github.com/aplesner/directional-rl/tree/main/rolling">Rolling trust ↗</a> &nbsp;
 <a href="https://github.com/aplesner/directional-rl/tree/main/followup">Early boost ↗</a></span>
