@@ -8,6 +8,7 @@ from statistics import mean, stdev
 TUNE, EVAL = (0, 1, 2), (10, 11, 12)
 CONFIRM, FRESH = ("adam", "rolling", "length", "stale"), range(20, 28)
 RATES = (3e-6, 1e-5, 3e-5, 6e-5)
+LARGE_RATES = (1e-5, 1.5e-5, 2e-5, 3e-5)
 ARMS = ("adam rolling length cap200 length200 cap400 length400 legacy short current stale window256").split()
 CONTRASTS = [("rolling", "adam"), ("rolling", "legacy"), ("rolling", "length"), ("cap200", "length200"),
              ("cap400", "length400"), ("cap400", "rolling"), ("rolling", "short"), ("window256", "rolling"),
@@ -92,8 +93,59 @@ def confirm(index):
                       f" ahead on {sum(i > 0 for i in v)}/8")
 
 
+def load_large(path):
+    """50M weights, 512 samples: six arms on seeds 10-12, four on 20-27, and two finer rates for three arms."""
+    index = {}
+    for line in Path(path).read_text().splitlines():
+        r = json.loads(line)
+        key = r["arm"], r["lr"], r["seed"]
+        assert key not in index and (r["d"], r["batch"], r["steps"]) == (1024, 512, 512), key
+        assert len(r["history"]) == 17 and all(isfinite(v) and 0 <= v <= 1 for v in r["history"])
+        index[key] = r["history"]
+    three = ("adam", "length", "rolling")
+    grid = [((1e-5, 3e-5), EVAL, (*three, "length400", "cap400", "stale")),
+            ((1e-5, 3e-5), FRESH, (*three, "length400")), ((1.5e-5, 2e-5), (*EVAL, *FRESH), three)]
+    assert set(index) == {(a, lr, s) for rates, seeds, arms in grid for lr in rates for s in seeds for a in arms}
+    for (a, lr, s), h in index.items():
+        assert h[0] == index["adam", 1e-5, s][0], "different starting policy"
+    return index
+
+
+def large_score(index, arm, lr, seeds=FRESH):
+    return [100 * mean(index[arm, lr, s][1:]) for s in seeds]
+
+
+def large_pick(index, arm):
+    return max(LARGE_RATES, key=lambda lr: mean(large_score(index, arm, lr, EVAL)))
+
+
+def interval(x, y):
+    v = [a - b for a, b in zip(x, y, strict=True)]
+    assert len(v) == 8
+    half = 2.365 * stdev(v) / 8**.5
+    return mean(v), mean(v) - half, mean(v) + half, sum(i > 0 for i in v)
+
+
+def describe_large(index):
+    print("\n50M weights, 512 samples per update")
+    show = lambda name, x, y: print("  {}: {:+.2f} [{:+.2f}, {:+.2f}] ahead on {}/8".format(name, *interval(x, y)))
+    for a in ("adam", "length", "rolling"):
+        print(f"  {a:8} rate {large_pick(index, a):g}  seeds 10-12", *(f"{mean(large_score(index, a, lr, EVAL)):.2f}" for lr in LARGE_RATES),
+              " seeds 20-27", *(f"{mean(large_score(index, a, lr)):.2f}" for lr in LARGE_RATES))
+    for lr in (1e-5, 3e-5):
+        for x, y in (("rolling", "length"), ("rolling", "adam"), ("length", "adam"), ("length400", "adam")):
+            show(f"rate {lr:g} {x} - {y}", large_score(index, x, lr), large_score(index, y, lr))
+        for x, y in (("cap400", "length400"), ("stale", "adam")):
+            print(f"  rate {lr:g} {x} - {y}, seeds 10-12: {difference(large_score(index, x, lr, EVAL), large_score(index, y, lr, EVAL))}")
+    tuned = {a: large_score(index, a, large_pick(index, a)) for a in ("adam", "length", "rolling")}
+    show("tuned rolling - adam", tuned["rolling"], tuned["adam"])
+    show("tuned rolling - length", tuned["rolling"], tuned["length"])
+    show("length400 at 1e-5 - tuned adam", large_score(index, "length400", 1e-5), tuned["adam"])
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("path", nargs="?", type=Path, default=Path(__file__).with_name("results.jsonl"))
     describe(load(parser.parse_args().path))
     confirm(load_confirmation(Path(__file__).with_name("confirm.jsonl")))
+    describe_large(load_large(Path(__file__).with_name("large.jsonl")))

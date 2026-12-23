@@ -1,8 +1,8 @@
 # Does it hold on a transformer?
 
-[Sweep data](results.jsonl) · [Confirmation data](confirm.jsonl) · [Training code](train.py) · [Analysis](analyze.py)
+[Sweep data](results.jsonl) · [Confirmation data](confirm.jsonl) · [50M data](large.jsonl) · [Training code](train.py) · [Analysis](analyze.py)
 
-**No update rule reliably beat Adam here, and large directional boosts hurt.** One setting suggested a 1.70-point gain for the 1.25× rule on three seeds. It disappeared on eight new ones.
+**No update rule reliably beat Adam here, and large directional boosts hurt.** One setting suggested a 1.70-point gain for the 1.25× rule on three seeds. It disappeared on eight new ones. At 50M weights, the tuned 1.25× rule lost to tuned Adam on all eight evaluation seeds.
 
 ## Task
 
@@ -10,7 +10,7 @@ A character-level transformer sees `abc+def=` and samples four answer digits. It
 
 Every 32 updates we compute the exact probability of sampling the correct answer on 4,096 problems never used in training. **Mean reward** averages the 16 checkpoints. The trust rule acts on the attention and MLP matrices, using the [same optimizer code](../rolling/rolling.py) as before. Embeddings, normalization and the output layer always use Adam.
 
-The two models have width 256 and 512 with four layers each: 3.2M and 12.6M weights, or 3 and 12 times the largest earlier policy.
+The models have width 256, 512 and 1,024 with four layers each: 3.2M, 12.6M and 50.4M weights, or 3, 12 and 48 times the largest earlier policy. The sweep covers the first two.
 
 ## Sweep: 1,248 runs
 
@@ -57,7 +57,36 @@ We fixed this test before running it: 12.6M weights, 512 samples, learning rate 
 
 The confirmation did not include the 2× and 4× length controls or the original rule.
 
+## 50M weights: 166 runs
+
+The width-1,024 model used 512 samples per update. We ran it in three rounds, writing down the comparisons for the second and third before starting them.
+
+1. **Three seeds, rates 1e-5 and 3e-5.** At 3e-5 the 1.25× rule beat its length control by 1.81 points on seeds 10–12. The 4× boost lost to its length control on every seed at both rates, by 1.30 and 4.41 on average.
+2. **Eight new seeds, same rates.** The 1.81-point lead became −0.20 [−1.49, +1.09]. At 1e-5 the rule beat Adam by 0.45 [+0.16, +0.73], but not clearly its length control (+0.25 [−0.20, +0.70]). Adam with the 4× boost's step length, about 32% longer steps, beat Adam by 1.71 [+1.11, +2.32]. That suggested 1e-5 was too low for Adam.
+3. **Two finer rates.** We added 1.5e-5 and 2e-5, then selected each method's rate on seeds 10–12 and compared on seeds 20–27.
+
+Mean reward on seeds 20–27, with the selected rate in bold:
+
+| Learning rate | Adam | 1.25× | Its length control |
+| ---: | ---: | ---: | ---: |
+| 1e-5 | 66.25% | 66.70% | 66.45% |
+| 1.5e-5 | 67.65% | 67.57% | **67.84%** |
+| 2e-5 | **67.93%** | **66.85%** | 67.51% |
+| 3e-5 | 63.98% | 63.77% | 63.97% |
+
+| Contrast at the selected rates | Difference | Seeds ahead |
+| --- | ---: | ---: |
+| 1.25× − Adam (primary) | −1.08 [−1.51, −0.66] | 0 of 8 |
+| 1.25× − its length control | −0.99 [−1.59, −0.39] | 1 of 8 |
+| 4× length control at 1e-5 − Adam | +0.04 [−1.16, +1.24] | 5 of 8 |
+
+**The gains over Adam at 1e-5 came from a learning rate that was too low.** The size of the final deficit depends on the selected rate: at 1.5e-5 the rule and Adam are level (−0.08 [−0.76, +0.60]). At no rate did the rule beat Adam's best score.
+
+Seeds 20–27 had already been seen at 1e-5 and 3e-5 when we planned the third round, so it is not a fully fresh test. Intervals are paired 95% Student t intervals without multiplicity adjustment.
+
 ## Limits
+
+- The sweep's rates are two to three times apart. The 50M runs show that such gaps can create apparent gains of one to two points, so small sweep differences may reflect tuning.
 
 - The task is synthetic addition with a short horizon. The models are small and pretrained only on this task.
 - Sweep results rest on three evaluation seeds. At 1,024 samples, Adam selected the highest rate tried at both sizes, so its reward there may be understated. The same holds for the 32-step SVD arm on the smaller model at 512 samples.
@@ -77,4 +106,4 @@ python transformer/train.py --d 256 --seeds 0 1 2 10 11 12 --rates 3e-6 1e-5 3e-
   --arms adam --prompts 16 128 --output rerun.jsonl
 ```
 
-Use `--d 512` for the larger model. `--part` and `--parts` split a grid across workers. GPU sampling is not bitwise reproducible.
+Use `--d 512` or `--d 1024` for the larger models. `--part` and `--parts` split a grid across workers. GPU sampling is not bitwise reproducible.

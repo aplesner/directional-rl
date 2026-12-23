@@ -81,19 +81,20 @@ def paired_chart(rows, *, bound=None, left=160, seeds=analyze.SEEDS):
     """Plot paired differences. Related charts can share an axis limit."""
     bound = paired_bound(rows) if bound is None else bound
     center = (left + 444) / 2
+    height = max(235, 52 * len(rows))  # Room for the seeds and the mean in each row.
     x = lambda val: center + (center - left) * val / bound
     summary = ", ".join(f"{name} {delta.mean():+.2f}" for name, _, delta in rows)
-    paths = [f'<svg class="paired" viewBox="0 0 530 306" role="img" '
+    paths = [f'<svg class="paired" viewBox="0 0 530 {height+71}" role="img" '
              f'aria-label="Paired mean gaps in percentage points. {escape(summary)}">']
     for tick in [-bound, 0, bound]:
         line = "#78948c" if tick == 0 else "#dce3db"
-        paths.append(f'<path d="M{x(tick)} 15V250" stroke="{line}"/>'
-                     f'<text x="{x(tick)}" y="274" text-anchor="middle">{tick:g}</text>')
+        paths.append(f'<path d="M{x(tick)} 15V{height+15}" stroke="{line}"/>'
+                     f'<text x="{x(tick)}" y="{height+39}" text-anchor="middle">{tick:g}</text>')
     for i, (name, color, delta) in enumerate(rows):
-        ypos = 15 + (i + .5) * 235 / len(rows)
+        ypos = 15 + (i + .5) * height / len(rows)
         lo, hi = x(delta.min()), x(delta.max())
         if i:
-            paths.append(f'<path d="M5 {15+i*235/len(rows):.1f}H525" stroke="#e9eee9"/>')
+            paths.append(f'<path d="M5 {15+i*height/len(rows):.1f}H525" stroke="#e9eee9"/>')
         paths.append(f'<text x="5" y="{ypos+5:.1f}">{escape(name)}</text>'
                      f'<line x1="{lo:.1f}" y1="{ypos+18:.1f}" x2="{hi:.1f}" y2="{ypos+18:.1f}" '
                      f'stroke="{color}" stroke-width="1.5" opacity=".6"/>')
@@ -107,7 +108,7 @@ def paired_chart(rows, *, bound=None, left=160, seeds=analyze.SEEDS):
         paths.append(f'<path d="M{midpoint:.1f} {ypos+12:.1f}l6 6 -6 6 -6 -6Z" fill="{color}"/>'
                      f'<text x="525" y="{ypos+5:.1f}" text-anchor="end" '
                      f'style="fill:{color};font-weight:600">{delta.mean():+.2f}</text>')
-    return "".join(paths) + f'<text x="{center}" y="296" text-anchor="middle">Percentage points</text></svg>'
+    return "".join(paths) + f'<text x="{center}" y="{height+61}" text-anchor="middle">Percentage points</text></svg>'
 
 
 def legend(series):
@@ -254,6 +255,17 @@ def scaling_section():
     checks = [(f"{size} · {name}", color, mean(d, "rolling") - mean(d, ref))
               for d, size in ((512, "12.6M"), (256, "3.2M"))
               for ref, name, color in (("adam", "vs Adam", INK), ("length", "vs length", BLUE))]
+    big = scale.load_large(ROOT / "transformer/large.jsonl")
+    best = {arm: scale.large_pick(big, arm) for arm in ("adam", "rolling", "length")}
+    top = {arm: np.array(scale.large_score(big, arm, best[arm])) for arm in best}
+    checks = [("50M · vs Adam", INK, top["rolling"] - top["adam"]),
+              ("50M · vs length", BLUE, top["rolling"] - top["length"])] + checks
+    rate_rows = ""
+    for lr in scale.LARGE_RATES:
+        cells = "".join(f"<td>{'<strong>' * (lr == best[arm])}{np.mean(scale.large_score(big, arm, lr)):.2f}%{'</strong>' * (lr == best[arm])}</td>"
+                        for arm in best)
+        rate_rows += f"<tr><th>{lr * 1e5:g} × 10⁻⁵</th>{cells}</tr>"
+    longer = scale.interval(scale.large_score(big, "length400", 1e-5), scale.large_score(big, "adam", 1e-5))[0]
     rows = ""
     for d, b, name in settings:
         base = tuned(d, b, "adam")
@@ -264,18 +276,26 @@ def scaling_section():
     return f"""
 <section id="scale"><div class="unit">02 &nbsp; / &nbsp; Scaling up</div>
 <h2>On transformers, the boost did not beat Adam</h2>
-<p>Two small transformers learn three-digit addition. We pretrain each to at least 20% accuracy, then run 512 RL updates in which
+<p>Three small transformers learn three-digit addition. We pretrain each to at least 20% accuracy, then run 512 RL updates in which
 it samples a four-digit answer and earns one only if every digit is right. Fewer samples per update means noisier gradients.</p>
 <p class="highlight">At 12.6M weights and 512 samples, the 1.25× boost first beat Adam by <strong>{point_text(first)} points</strong> on three seeds.
-On eight new seeds, in a test fixed in advance, it scored <strong>{point_text(checks[0][2].mean())}</strong> against Adam and
-<strong>{point_text(checks[1][2].mean())}</strong> against matching its step length.</p>
-<div class="grid">{card("Confirmation · 1.25× boost", "Eight new seeds, 512 samples · ○ per seed · ◆ average", paired_chart(checks, left=175, seeds=scale.FRESH))}
+On eight new seeds, in a test fixed in advance, it scored <strong>{point_text(checks[2][2].mean())}</strong> against Adam and
+<strong>{point_text(checks[3][2].mean())}</strong> against matching its step length.
+At 50M weights it trailed Adam by <strong>{-checks[0][2].mean():.2f} points</strong> and lost on all eight seeds.</p>
+<div class="grid">{card("Confirmation · 1.25× boost", "Seeds 20–27, 512 samples · ○ per seed · ◆ average", paired_chart(checks, left=175, seeds=scale.FRESH))}
 {card("4× boost minus its length control", "By model and samples per update · three seeds", paired_chart(large, left=140, seeds=scale.EVAL))}</div>
 <div class="scroll"><table><thead><tr><th>Model · samples</th><th>Adam</th><th>1.25×</th><th>1.25× length only</th><th>SVD every 32</th><th>Original</th><th>4×</th></tr></thead>
 <tbody>{rows}</tbody></table></div>
 <p class="note">Differences from Adam in percentage points, from the first sweep with three seeds and a tuned rate per method.
 In the last row nearly every alternative beat Adam, which pointed to low Adam scores on those seeds.
-Mean reward averages 16 checkpoints on problems never used in training.</p></section>
+Mean reward averages 16 checkpoints on problems never used in training.</p>
+<h3>At 50M weights, the learning rate explained the gains</h3>
+<p>At the lowest rate the 1.25× boost beat Adam by {point_text(np.mean(scale.large_score(big, "rolling", 1e-5)) - np.mean(scale.large_score(big, "adam", 1e-5)))} points,
+but longer steps in Adam’s own direction gained {point_text(longer)}. So we tried two rates in between. Adam improved more than the boost did, and both gains disappeared.</p>
+<div class="scroll"><table><thead><tr><th>Learning rate</th><th>Adam</th><th>1.25×</th><th>1.25× length only</th></tr></thead>
+<tbody>{rate_rows}</tbody></table></div>
+<p class="note">Mean reward on seeds 20–27. Bold marks the rate each method selected on seeds 10–12. At 1.5 × 10⁻⁵ the boost and Adam are level.
+We had already seen seeds 20–27 at the lowest and highest rates before adding the middle two.</p></section>
 """
 
 
@@ -325,7 +345,7 @@ FEEDBACK = """
 <tr><th>Trust includes the current batch</th><td><strong>Right about the metric.</strong> It inflated apparent predictiveness by 24 to 34 points with a 12-step window. Removing it had no consistent effect on reward.</td></tr>
 <tr><th>Keep a rolling window</th><td><strong>No clear effect alone.</strong> Keeping history instead of clearing it at each 32-step refresh changed reward by at most 0.2 points.</td></tr>
 <tr><th>Refresh the SVD every step</th><td><strong>Depends on the task.</strong> It gained 0.1 to 0.3 points on the small linear policy and nothing on neural policies, at a higher cost.</td></tr>
-<tr><th>The scale is too small</th><td><strong>We went from 1,536 to 12.6M weights.</strong> The gains on small linear policies did not carry over.</td></tr>
+<tr><th>The scale is too small</th><td><strong>We went from 1,536 to 50M weights.</strong> The gains on small linear policies did not carry over.</td></tr>
 </tbody></table></div></section>
 """
 
@@ -346,7 +366,7 @@ def new_report(groups):
 <header><span>Directional RL &nbsp; / &nbsp; Experiment notes</span><span>23 Dec 2026</span></header>
 <h1>Which gradients can we trust?</h1>
 <p class="intro">Boosting the directions that past gradients agree on helped a small linear policy learn from very noisy rewards.
-<strong>It gave no reliable gain on neural policies up to 12.6M weights</strong>, where plain Adam did as well or better.</p>
+<strong>It gave no reliable gain on neural policies up to 50M weights</strong>, where plain Adam did as well or better.</p>
 <p class="note"><strong>How to read this.</strong> Each policy learns from sampled actions with a reward of zero or one. Every 32 updates we measure the
 probability of a correct answer on held-out inputs, and mean reward averages those checkpoints. A length control takes a step as long as the boosted one
 in Adam’s own direction. Most results use three paired seeds and are exploratory. None of the tasks involve a language model trained on text.</p>
